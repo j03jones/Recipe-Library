@@ -2,8 +2,10 @@
 //
 // At close, a cook counts what is on hand; that count is for tomorrow, and tomorrow's list is par - on hand, with the
 // par for tomorrow's day of the week. The next day the cooks mark what they make. Amounts are in each item's own unit
-// ("qt", "each", "batch"); `per_batch` says how many of that unit one batch of the item's recipe makes, for cost.
+// ("qt", "each", "batch"); `per_batch` says how many of that unit one batch of the item's recipe makes, for the
+// ingredients and the cost.
 import { costing } from './nutrition.js';
+import { canonicalUnit } from './units.js';
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -132,14 +134,52 @@ export function countPayload(items, typed) {
 }
 
 // ------------------------------------------------------------------ adding many recipes, editing many pars
-/** Par items for recipes picked from the collection, in batches of the recipe; recipes already on the list are skipped. */
+// A recipe's yield as a par unit: "4 quarts" -> 4 qt, "24 each" -> 24 each. Only yields a kitchen counts by (volume,
+// weight, or a plain count) are used; "4 servings" or "8 sweet ones" say nothing about how the line counts the item,
+// so those stay in batches until the owner sets a unit.
+const MEASURES = { quart: 'qt', pint: 'pt', gallon: 'gal', cup: 'cup', 'fl oz': 'fl oz', oz: 'oz', lb: 'lb', g: 'g', kg: 'kg', l: 'L', ml: 'ml', dl: 'dl' };
+const COUNTS = { each: 'each', ea: 'each', piece: 'each', pieces: 'each', pc: 'each', pcs: 'each', portion: 'portion', portions: 'portion',
+  pan: 'pan', pans: 'pan', 'hotel pan': 'hotel pan', 'hotel pans': 'hotel pan', tray: 'tray', trays: 'tray', 'sheet pan': 'sheet pan', 'sheet pans': 'sheet pan',
+  dozen: 'dozen', loaf: 'loaf', loaves: 'loaf', jar: 'jar', jars: 'jar', container: 'container', containers: 'container', deli: 'deli', delis: 'deli' };
+const PLURAL = { batch: 'batches', cup: 'cups', portion: 'portions', pan: 'pans', 'hotel pan': 'hotel pans', 'sheet pan': 'sheet pans', tray: 'trays',
+  case: 'cases', loaf: 'loaves', jar: 'jars', container: 'containers', deli: 'delis' };
+/** "8 qt", "1 batch", "3 batches", "76 cups": an amount with its unit, the unit in the plural where English wants one. */
+export const withUnit = (n, unit) => `${fmtQty(n)} ${n !== 1 && Object.hasOwn(PLURAL, unit) ? PLURAL[unit] : unit}`;
+export const PAR_UNITS = ['qt', 'pt', 'gal', 'cup', 'lb', 'oz', 'kg', 'g', 'L', 'each', 'portion', 'pan', 'tray', 'case', 'batch'];
+export function yieldUnit(recipe) {
+  if (!recipe || recipe.yq == null) return null;
+  const amount = typeof recipe.yq === 'object' && typeof recipe.yq.toNumber === 'function' ? recipe.yq.toNumber() : Number(recipe.yq);
+  if (!Number.isFinite(amount) || amount <= 0 || amount >= 100000) return null;
+  const word = String(recipe.yu ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase();
+  if (!word) return null;
+  const canon = canonicalUnit(word);
+  const unit = (canon && MEASURES[canon]) || COUNTS[word] || null;
+  return unit ? { unit, per_batch: Math.round(amount * 10000) / 10000 } : null;
+}
+
+/**
+ * An item counted in batches, moved to its recipe's yield unit with the same meaning: a par of 2 batches of a
+ * 4 qt recipe becomes 8 qt. null when the item already has its own unit or its recipe's yield isn't a kitchen unit.
+ */
+export function inYieldUnit(item, recipe) {
+  if (!item || item.unit !== 'batch' || !recipe || item.recipe_id !== recipe.id) return null;
+  const y = yieldUnit(recipe);
+  if (!y) return null;
+  const pars = item.pars.map((n) => Math.round(n * y.per_batch * 10000) / 10000);
+  if (pars.some((n) => n >= 100000)) return null;
+  return { unit: y.unit, per_batch: y.per_batch, pars };
+}
+
+/** Par items for recipes picked from the collection, counted in each recipe's yield unit when it has one (else in
+ * batches); recipes already on the list are skipped. */
 export function itemsForRecipes(recipes, items, pars = [0, 0, 0, 0, 0, 0, 0], station = '') {
   const have = new Set(items.map((i) => i.recipe_id).filter(Boolean));
   let sort = items.reduce((n, i) => Math.max(n, i.sort), 0);
   const out = [];
   for (const r of recipes) {
     if (!r || !r.id || have.has(r.id) || items.length + out.length >= MAX_ITEMS) continue;
-    const it = cleanItem({ name: r.title, recipe_id: r.id, unit: 'batch', per_batch: 1, station, pars, sort: sort + 1 });
+    const y = yieldUnit(r) || { unit: 'batch', per_batch: 1 };
+    const it = cleanItem({ name: r.title, recipe_id: r.id, unit: y.unit, per_batch: y.per_batch, station, pars, sort: sort + 1 });
     if (!it) continue;
     have.add(r.id);
     sort++;

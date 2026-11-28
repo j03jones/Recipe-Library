@@ -617,7 +617,8 @@ const dayName = (iso) => {
   const [y, mo, d] = iso.split('-').map(Number);
   return pre + LONGDAY.format(new Date(y, mo - 1, d, 12));
 };
-const qtyUnit = (n, item) => `${par.fmtQty(n)} ${item.unit === 'batch' && n !== 1 ? 'batches' : item.unit}`;
+const parUnitList = () => h('datalist', { id: 'jrk-parunits' }, par.PAR_UNITS.map((u) => h('option', { value: u })));
+const qtyUnit = (n, item) => par.withUnit(n, item.unit);
 
 /** Who may do what on the par list: count and mark prep while the plan is on; owners and the admin set the pars. */
 function parRights(m) {
@@ -804,13 +805,16 @@ async function viewPars(m) {
       h('a', { class: 'btn', href: `#${key}/par/add` }, 'Add recipes'),
       h('a', { class: 'btn line', href: `#${key}/par/item/new` }, 'Add one item')]
       : h('span', { class: 'note' }, `The par list is full (${par.MAX_ITEMS} items).`));
-  const intro = h('p', null, 'How much of each item to have ready at the start of each day. Fridays and Saturdays can have bigger pars than Mondays. Change the numbers here and save, or tick some items to copy or set their pars together.');
+  const intro = h('p', null, 'How much of each item to have ready at the start of each day, in the unit the kitchen counts it in (qt, each, lb…). Fridays and Saturdays can have bigger pars than Mondays. Change the numbers here and save, or tick some items to copy or set their pars together.');
   if (!items.length) { frame(m, 'par', parTabs(m, 'pars', can), intro, adds, noItems(m, can)); return; }
 
   const edits = new Map();     // item id -> pars as typed (strings), for items changed here
+  const unitEdits = new Map(); // item id -> { unit, per_batch } as typed, for items whose unit changed here
   const ticked = new Set();
   const typedOf = (it) => edits.get(it.id) || it.pars.map(par.fmtQty);
-  const changed = () => items.filter((it) => edits.has(it.id) && edits.get(it.id).some((v, i) => Number(String(v || '0').replace(',', '.')) !== it.pars[i]));
+  const unitOf = (it) => unitEdits.get(it.id) || { unit: it.unit, per_batch: par.fmtQty(it.per_batch) };
+  const unitChanged = (it) => { const u = unitEdits.get(it.id); return !!u && ((u.unit.trim() || 'batch') !== it.unit || Number(String(u.per_batch).replace(',', '.')) !== it.per_batch); };
+  const changed = () => items.filter((it) => unitChanged(it) || (edits.has(it.id) && edits.get(it.id).some((v, i) => Number(String(v || '0').replace(',', '.')) !== it.pars[i])));
   const status = h('p', { class: 'note', role: 'status' });
   const save = h('button', { class: 'btn', type: 'button' }, 'Save changes');
   const remove = h('button', { class: 'jrk-link', type: 'button' }, 'Remove ticked items');
@@ -837,7 +841,23 @@ async function viewPars(m) {
         const tick = h('input', { type: 'checkbox', checked: ticked.has(it.id), 'aria-label': `Tick ${it.name}`,
           onchange: (e) => { if (e.target.checked) ticked.add(it.id); else ticked.delete(it.id); card.classList.toggle('on', e.target.checked); note(); } });
         const week = h('span', { class: 'jrk-parweek' });
-        const sumUp = () => { const t = typedOf(it).reduce((a, v) => a + (Number.isFinite(num(v)) ? num(v) : 0), 0); week.textContent = `Week: ${par.fmtQty(t)} ${it.unit}`; };
+        const recipe = recipesById.get(it.recipe_id);
+        const unitName = () => unitOf(it).unit.trim() || 'batch';
+        const sumUp = () => { const t = typedOf(it).reduce((a, v) => a + (Number.isFinite(num(v)) ? num(v) : 0), 0); week.textContent = `Week: ${qtyUnit(t, { unit: unitName() })}`; };
+        const setUnit = (patch) => { unitEdits.set(it.id, { ...unitOf(it), ...patch }); sumUp(); note(); };
+        const perBatch = recipe && h('input', { type: 'number', min: '0.01', step: 'any', inputmode: 'decimal', value: unitOf(it).per_batch, class: 'jrk-parper',
+          'aria-label': `${it.name}: one batch makes`, onfocus: (e) => e.target.select(), oninput: (e) => setUnit({ per_batch: e.target.value }) });
+        const batchNote = recipe && h('span', { class: 'note' });
+        const paintBatch = () => { if (!recipe) return; const batch = unitName() === 'batch'; perBatch.hidden = batch; batchNote.textContent = batch ? '' : ` ${unitName()} a batch`; };
+        const unitIn = h('input', { type: 'text', maxlength: '30', list: 'jrk-parunits', value: unitOf(it).unit, class: 'jrk-parunit', 'aria-label': `${it.name}: unit`,
+          onfocus: (e) => e.target.select(),
+          oninput: (e) => {
+            const patch = { unit: e.target.value };
+            const y = par.yieldUnit(recipe);   // typing the recipe's own yield unit fills in what a batch makes
+            if (y && e.target.value.trim() === y.unit) { patch.per_batch = par.fmtQty(y.per_batch); if (perBatch) perBatch.value = patch.per_batch; }
+            setUnit(patch); paintBatch();
+          } });
+        paintBatch();
         const boxes = typedOf(it).map((v, i) => h('label', { class: 'jrk-dayin' }, h('span', null, par.SHORT_DAYS[i]),
           h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: v, 'aria-label': `${it.name}: par for ${par.DAYS[i]}`,
             onfocus: (e) => e.target.select(),
@@ -846,7 +866,9 @@ async function viewPars(m) {
         const card = h('div', { class: `jrk-paritem${it.active ? '' : ' jrk-off'}${ticked.has(it.id) ? ' on' : ''}` },
           h('div', { class: 'jrk-paritemhead' }, h('label', { class: 'jrk-partick' }, tick),
             h('div', { class: 'jrk-parname' }, h('a', { href: `#${key}/par/item/${enc(it.id)}` }, it.name),
-              h('span', { class: 'note' }, ` par in ${it.unit}${it.active ? '' : ' · turned off'}`)),
+              !it.active && h('span', { class: 'note' }, ' · turned off'),
+              h('div', { class: 'jrk-row jrk-parunitrow' }, h('label', { class: 'jrk-row note' }, 'Count in', unitIn),
+                recipe && h('label', { class: 'jrk-row note' }, perBatch, batchNote))),
             cost && h('span', { class: 'jrk-parcost note' }, per != null ? `Cost (est.) ${money(per)} / ${it.unit}` : 'Cost (est.) —')),
           h('div', { class: 'jrk-daygrid' }, boxes), week);
         return card;
@@ -880,16 +902,56 @@ async function viewPars(m) {
     h('div', { class: 'jrk-row' }, 'Copy', fromDay, 'to', toDays, copyBtn),
     h('div', { class: 'jrk-row' }, 'Set', setWhich, 'to', setVal, setBtn));
 
+  // items still counted in batches whose recipe says how much it makes ("4 qt"): move them to that unit in one go
+  const convertible = items.map((it) => [it, par.inYieldUnit(it, recipesById.get(it.recipe_id))]).filter(([, f]) => f);
+  const stillBatch = items.filter((it) => it.unit === 'batch').length - convertible.length;
+  const convert = h('button', { class: 'btn', type: 'button' }, `Count ${plural(convertible.length, 'item')} in their recipe’s unit`);
+  convert.addEventListener('click', async () => {
+    if (changed().length) { toast('Save or undo your changes first'); return; }
+    const [first, to] = convertible[0];
+    const day = Math.max(0, first.pars.findIndex((n) => n > 0));
+    const was = first.pars[day] || 1;
+    if (!await confirmBox(`Count ${plural(convertible.length, 'item')} in the unit their recipe makes, instead of batches? Each par keeps its meaning: `
+      + `${first.name} at ${qtyUnit(was, first)} becomes ${qtyUnit(was * to.per_batch, to)}. `
+      + 'A count or prep already saved for today stays in batches, so do this before tonight’s count.', 'Change the units')) return;
+    busy(convert, true);
+    let done = 0;
+    try {
+      for (let i = 0; i < convertible.length; i += 8) {
+        await Promise.all(convertible.slice(i, i + 8).map(([it, f]) => cloud.saveParItem(r.id, it.id, f)));
+        done = Math.min(convertible.length, i + 8);
+      }
+      toast(`Changed ${plural(done, 'item')}`);
+      show(m, 'par', 'pars');
+    } catch (err) {
+      toast(done ? `Changed ${done} of ${convertible.length}, then: ${err.message}` : err.message);
+      busy(convert, false);
+      if (done) show(m, 'par', 'pars');
+    }
+  });
+  const unitsCard = (convertible.length || stillBatch > 0) && h('div', { class: 'jrk-card jrk-parunits jrk-noprint' },
+    convertible.length > 0 && [h('p', null, `${plural(convertible.length, 'item')} ${convertible.length === 1 ? 'is' : 'are'} counted in batches, but ${convertible.length === 1 ? 'its recipe says' : 'their recipes say'} how much a batch makes (`,
+      convertible.slice(0, 3).map(([it, f]) => `${it.name}: ${par.fmtQty(f.per_batch)} ${f.unit}`).join(', '), convertible.length > 3 ? '…' : '',
+      '). Count them in that unit instead; the pars are changed to match.'), h('div', { class: 'jrk-row' }, convert)],
+    stillBatch > 0 && h('p', { class: 'note' }, `${plural(stillBatch, 'item')} ${stillBatch === 1 ? 'is' : 'are'} still counted in batches with no unit to take from ${stillBatch === 1 ? 'its' : 'their'} recipe (a yield like “4 servings”). Type the unit on ${stillBatch === 1 ? 'its card' : 'their cards'}: qt, each, lb…`));
+
   save.addEventListener('click', async () => {
     const list = changed();
+    const noBatch = list.find((it) => unitChanged(it) && recipesById.get(it.recipe_id) && (unitOf(it).unit.trim() || 'batch') !== 'batch'
+      && !(Number(String(unitOf(it).per_batch).replace(',', '.')) > 0));
+    if (noBatch) { toast(`Say how much one batch makes (see ${noBatch.name})`); return; }
     const bad = list.filter((it) => edits.get(it.id).some((v) => { const n = Number(String(v || '0').replace(',', '.')); return !Number.isFinite(n) || n < 0 || n >= 100000; }));
     if (bad.length) { toast(`Each day’s par is a number, 0 or more (see ${bad[0].name})`); return; }
     busy(save, true);
     let done = 0;
     try {
       for (let i = 0; i < list.length; i += 8) {
-        await Promise.all(list.slice(i, i + 8).map((it) => cloud.saveParItem(r.id, it.id,
-          { pars: edits.get(it.id).map((v) => Number(String(v || '0').replace(',', '.'))) })));
+        await Promise.all(list.slice(i, i + 8).map((it) => {
+          const u = unitChanged(it) ? par.cleanItem({ ...it, unit: unitOf(it).unit, per_batch: String(unitOf(it).per_batch).replace(',', '.') }) : null;
+          return cloud.saveParItem(r.id, it.id, {
+            ...(edits.has(it.id) ? { pars: edits.get(it.id).map((v) => Number(String(v || '0').replace(',', '.'))) } : {}),
+            ...(u ? { unit: u.unit, per_batch: u.per_batch } : {}) });
+        }));
         done = Math.min(list.length, i + 8);
       }
       toast(`Saved ${plural(list.length, 'item')}`);
@@ -908,7 +970,7 @@ async function viewPars(m) {
     catch (err) { toast(err.message); busy(remove, false); }
   });
   paint();
-  frame(m, 'par', parTabs(m, 'pars', can), intro, adds, tools, h('div', { class: 'jrk-row jrk-noprint' }, allLabel), status, list,
+  frame(m, 'par', parTabs(m, 'pars', can), intro, adds, unitsCard, tools, h('div', { class: 'jrk-row jrk-noprint' }, allLabel), status, list, parUnitList(),
     h('div', { class: 'jrk-row jrk-noprint' }, save, remove));
 }
 
@@ -961,6 +1023,7 @@ async function viewParAdd(m) {
         h('input', { type: 'checkbox', checked: there || picked.has(x.id), disabled: there, 'aria-label': x.title,
           onchange: (e) => { if (e.target.checked) picked.add(x.id); else picked.delete(x.id); counts(); } }),
         h('span', null, x.title, there && h('span', { class: 'jrk-tag' }, 'On the par list'),
+          h('span', { class: 'note' }, ` · ${(() => { const y = par.yieldUnit(x); return y ? `in ${y.unit} (${par.fmtQty(y.per_batch)} a batch)` : 'in batches'; })()}`),
           x.categories.length > 0 && h('span', { class: 'note' }, ` · ${x.categories.join(' · ')}`))));
     }) : h('li', { class: 'note' }, 'No recipes match that search.'));
     counts();
@@ -989,11 +1052,11 @@ async function viewParAdd(m) {
     } catch (err) { toast(err.message); busy(add, false); }
   } },
   h('h2', null, 'Add recipes to the par list'),
-  h('p', null, 'Tick the recipes your kitchen preps, or select them all. Each one is counted in batches of its recipe: a par of 2 is two batches. You can change an item’s unit (qt, pan…) and each day’s par after.'),
+  h('p', null, 'Tick the recipes your kitchen preps, or select them all. Each one is counted in the unit its recipe makes (a recipe that makes 4 qt is counted in qt); a recipe whose yield is “servings” is counted in batches until you set its unit. You can change an item’s unit and each day’s par after, under Set pars.'),
   h('div', { class: 'jrk-row jrk-find' }, search, cat),
   h('div', { class: 'jrk-row' }, selAll, clear),
   count, out,
-  h('fieldset', { class: 'jrk-pardays' }, h('legend', null, 'Starting par for each day (optional)'),
+  h('fieldset', { class: 'jrk-pardays' }, h('legend', null, 'Starting par for each day (optional, in each item’s own unit)'),
     h('label', { class: 'jrk-row note' }, 'Same every day:', same),
     h('div', { class: 'jrk-row' }, days.map((d, i) => h('label', { class: 'jrk-parday' }, par.SHORT_DAYS[i], d)))),
   field('Station', station, 'optional: for all of these'),
@@ -1056,7 +1119,7 @@ async function viewParMonth(m, ym) {
       '). This is what the pars call for if every day starts from empty: what is left over from the night before makes the real need smaller. Items that are turned off are left out.'),
     plan.length ? [
       h('div', { class: 'jrk-tablewrap' }, h('table', { class: 'jrk-cost jrk-partable' },
-        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'For the month'), h('th', null, 'Batches'))),
+        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'For the month'), h('th', null, 'Batches of the recipe'))),
         h('tbody', null, par.byStations(plan).map(([station, group]) => [
           station && h('tr', null, h('th', { colspan: '3', class: 'jrk-station' }, station)),
           group.map((x) => h('tr', null, h('td', null, x.item.name),
@@ -1093,17 +1156,36 @@ async function viewParItem(m, itemId) {
     data.recipes.map((x) => h('option', { value: x.id, selected: x.id === it.recipe_id }, x.title)));
   const name = h('input', { type: 'text', maxlength: '100', required: true, value: it.name, 'aria-label': 'Item name' });
   const unit = h('input', { type: 'text', maxlength: '30', value: it.unit, list: 'jrk-parunits', 'aria-label': 'Unit' });
-  const units = h('datalist', { id: 'jrk-parunits' }, ['batch', 'qt', 'pt', 'gal', 'lb', 'each', 'pan', 'portion', 'tray', 'case'].map((u) => h('option', { value: u })));
+  const units = parUnitList();
   const perBatch = h('input', { type: 'number', min: '0.01', step: 'any', value: par.fmtQty(it.per_batch), 'aria-label': 'One batch makes' });
   const station = h('input', { type: 'text', maxlength: '40', value: it.station, placeholder: 'Line, Pantry, Bakery…', 'aria-label': 'Station' });
   const days = it.pars.map((n, i) => h('input', { type: 'number', min: '0', step: 'any', value: par.fmtQty(n), 'aria-label': `Par for ${par.DAYS[i]}` }));
   const same = h('input', { type: 'number', min: '0', step: 'any', 'aria-label': 'Same par every day' });
   same.addEventListener('input', () => { if (same.value !== '') for (const d of days) d.value = same.value; });
   const active = h('input', { type: 'checkbox', checked: it.active });
-  const batchField = field('One batch of the recipe makes', h('span', { class: 'jrk-row' }, perBatch, h('span', { class: 'note' }, 'of the unit above')), 'for the cost');
+  const batchField = field('One batch of the recipe makes', h('span', { class: 'jrk-row' }, perBatch, h('span', { class: 'note' }, 'of the unit above')), 'for the ingredients and cost');
+  // an item counted in batches can move to the unit its recipe makes, with each day's par changed to match
+  const useYield = h('button', { class: 'btn line small', type: 'button', hidden: true });
+  const paintYield = () => {
+    const y = par.yieldUnit(data.recipes.find((x) => x.id === recipe.value));
+    useYield.hidden = !y || unit.value.trim() !== 'batch';
+    if (y) useYield.textContent = `Count in ${y.unit} instead (one batch makes ${par.fmtQty(y.per_batch)} ${y.unit})`;
+  };
+  useYield.addEventListener('click', () => {
+    const y = par.yieldUnit(data.recipes.find((x) => x.id === recipe.value));
+    if (!y) return;
+    for (const d of days) { const n = Number(String(d.value || '0').replace(',', '.')); if (Number.isFinite(n)) d.value = par.fmtQty(n * y.per_batch); }
+    unit.value = y.unit; perBatch.value = par.fmtQty(y.per_batch); same.value = '';
+    paintYield(); toast('Pars changed to match: press Save to keep it');
+  });
+  unit.addEventListener('input', paintYield);
   const syncRecipe = () => {
     batchField.hidden = !recipe.value;
-    if (recipe.value && !name.value.trim()) name.value = data.recipes.find((x) => x.id === recipe.value)?.title.slice(0, 100) || '';
+    const chosen = data.recipes.find((x) => x.id === recipe.value);
+    if (recipe.value && !name.value.trim()) name.value = chosen?.title.slice(0, 100) || '';
+    const y = par.yieldUnit(chosen);   // a new item takes its recipe's unit until the owner types another
+    if (isNew && y && (!unit.value.trim() || unit.value.trim() === 'batch')) { unit.value = y.unit; perBatch.value = par.fmtQty(y.per_batch); }
+    paintYield();
   };
   recipe.addEventListener('change', syncRecipe);
   syncRecipe();
@@ -1125,7 +1207,7 @@ async function viewParItem(m, itemId) {
   h('h2', null, isNew ? 'Add a par item' : it.name),
   field('Recipe', recipe, 'optional: links the item to its recipe and cost'),
   field('Name', name),
-  field('Unit', h('span', null, unit, units), 'what you count in: qt, each, pan…'),
+  field('Unit', h('span', null, unit, units), 'what you count in: qt, each, pan…'), useYield,
   batchField,
   field('Station', station, 'optional: groups the list'),
   h('fieldset', { class: 'jrk-pardays' }, h('legend', null, 'Par for each day'),
