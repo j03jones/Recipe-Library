@@ -315,5 +315,9 @@
 #jrk-portal .jrk-daygrid { display: grid; grid-template-columns: repeat(7, minmax(3.2rem, 5rem)); gap: .4rem; }
 #jrk-portal .jrk-dayin { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--jrk-muted); }
 #jrk-portal .jrk-dayin input { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.05rem; font-weight: 400; color: inherit; text-transform: none; padding: .45rem .3rem; border: 1px solid #aeb7b1; border-radius: 6px; text-align: center; }
+#jrk-portal .jrk-parunitrow { gap: .5rem; margin-top: .25rem; font-weight: 400; }
+#jrk-portal .jrk-parunitrow label { gap: .3rem; }
+#jrk-portal .jrk-parunit { width: 6.5rem; }
+#jrk-portal .jrk-parper { width: 5rem; }
 #jrk-portal .jrk-parweek { display: block; margin-top: .4rem; font-size: .85rem; color: var(--jrk-muted); }
 @media (max-width: 420px) { #jrk-portal .jrk-daygrid { grid-template-columns: repeat(4, 1fr); } }

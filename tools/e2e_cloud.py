@@ -2067,6 +2067,9 @@ async def run():
         check("select all adds every recipe not yet on the list, with the starting pars",
               brisket["pars"] == [3] * 7 and brisket["unit"] == "batch" and brisket["recipe_id"]
               and sum(1 for x in fake.par_items.values() if x["name"] == "House Salsa Roja") == 1, brisket)
+        vin = next(x for x in fake.par_items.values() if x["name"] == "Maple House Vinaigrette")
+        check("a recipe whose yield is a kitchen unit is counted in it (2 cups a batch), one in servings stays in batches",
+              vin["unit"] == "cup" and vin["per_batch"] == 2 and vin["pars"] == [3] * 7, vin)
         await rae.fill("input[aria-label='House Salsa Roja: par for Monday']", "5")
         await rae.check("input[aria-label='Tick House Salsa Roja']")
         await rae.click("button:has-text('Copy')")
@@ -2081,6 +2084,38 @@ async def run():
         check("the month adds up each day's par through the recipe's ingredients",
               "Smoked Brisket" in month and "450 lb" in month and "Lemons, cut" in month, month[:900])
         await rae.screenshot(path="/tmp/portal_parmonth.png", full_page=True)
+
+        # ---- par list units (v0.44): items in batches move to their recipe's unit; any item's unit is set on its card
+        vin.update(unit="batch", per_batch=1, pars=[1, 1, 1, 1, 1, 2, 2])   # as items were added before v0.44
+        await rae.goto(K + "/par/pars"); await rae.reload()
+        await rae.wait_for_selector(".jrk-parunits button:has-text('in their recipe')")
+        card = await rae.inner_text(".jrk-parunits")
+        check("items in batches whose recipe gives a unit are offered a switch, and the rest are pointed to their card",
+              "Maple House Vinaigrette: 2 cup" in card and "1 item is still counted in batches" in card, card)
+        await rae.click(".jrk-parunits button:has-text('in their recipe')")
+        await rae.click("dialog button:has-text('Change the units')")
+        await rae.wait_for_selector("text=Changed 1 item")
+        check("switching keeps each par's meaning: 2 batches of a 2 cup recipe is 4 cups",
+              vin["unit"] == "cup" and vin["per_batch"] == 2 and vin["pars"] == [2, 2, 2, 2, 2, 4, 4], vin)
+        await rae.wait_for_selector("input[aria-label='Smoked Brisket: unit']")
+        await rae.fill("input[aria-label='Smoked Brisket: unit']", "lb")
+        await rae.fill("input[aria-label='Smoked Brisket: one batch makes']", "5")
+        await rae.fill("input[aria-label='Smoked Brisket: par for Friday']", "12")
+        check("the week's total is in the unit just typed", "Week: 30 lb" in await rae.inner_text(".jrk-paritem:has-text('Smoked Brisket') .jrk-parweek"),
+              await rae.inner_text(".jrk-paritem:has-text('Smoked Brisket') .jrk-parweek"))
+        await rae.click("button:has-text('Save changes')")
+        await rae.wait_for_selector("text=Saved 1 item")
+        check("an item's unit and what a batch makes are saved from its card, with its pars",
+              brisket["unit"] == "lb" and brisket["per_batch"] == 5 and brisket["pars"] == [3, 3, 3, 3, 3, 12, 3], brisket)
+        await rae.set_viewport_size({"width": 390, "height": 844})
+        await rae.screenshot(path="/tmp/portal_parunits_phone.png", full_page=True)
+        await rae.set_viewport_size(size)
+        await rae.goto(K + "/par/month/2026-11"); await rae.reload()
+        await rae.wait_for_selector("text=Monthly inventory")
+        month = await rae.inner_text("#jrk-portal")
+        # brisket: 3 lb a day but 12 on the 4 Fridays = 126 lb, 25.2 batches of 5 lb; vinaigrette 2 cups, 4 on Fri/Sat = 76 cups
+        check("the month is totalled in each item's own unit, with the batches beside it",
+              "126 lb" in month and "25.2" in month and "76 cups" in month, month[:900])
         await rae.goto(K + "/par/pars"); await rae.reload()
         await rae.wait_for_selector(".jrk-pargrid")
         keep = {x["id"] for x in fake.par_items.values() if x["name"] in ("House Salsa Roja", "Lemons, cut")}

@@ -32,4 +32,15 @@ month.set = par.setDays([2, 4, 5, 6, 7, 8, 9], par.WEEKEND, 3);
 month.isMonth = ['2026-11', '2026-13', '2026-1', 'x'].map(par.isMonth);
 month.next = [par.addMonths('2026-12', 1), par.addMonths('2026-01', -1)];
 out.month = month;
+out.yields = input.yields.map(([yq, yu]) => par.yieldUnit({ yq, yu }));
+const yrec = fromRow(['g9', 'Salsa', [], '4', 'quarts', '', [], '', []]);
+out.yieldFrac = par.yieldUnit(yrec);
+const batchItem = par.cleanItem({ id: 'z', recipe_id: 'g9', name: 'Salsa', unit: 'batch', pars: [1, 1, 1.5, 1, 1, 2, 2] });
+out.convert = par.inYieldUnit(batchItem, yrec);
+out.noConvert = [par.inYieldUnit({ ...batchItem, unit: 'qt' }, yrec), par.inYieldUnit(batchItem, fromRow(['g9', 'Salsa', [], '4', 'servings', '', [], '', []])),
+  par.inYieldUnit({ ...batchItem, recipe_id: 'other' }, yrec), par.inYieldUnit(batchItem, undefined)];
+out.addByYield = par.itemsForRecipes([yrec, fromRow(['g8', 'Brisket', [], '10', 'servings', '', [], '', []])], [], [2, 2, 2, 2, 2, 2, 2])
+  .map((x) => [x.name, x.unit, x.per_batch, x.pars[0]]);
+out.monthByYield = par.monthPlan([par.cleanItem({ id: 'y', recipe_id: 'g9', name: 'Salsa', unit: out.convert.unit, per_batch: out.convert.per_batch, pars: out.convert.pars })], '2026-11')
+  .map((x) => [x.units, x.batches]);
 console.log(JSON.stringify(out));

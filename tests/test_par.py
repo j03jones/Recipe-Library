@@ -35,6 +35,8 @@ CASES = {
     "prices": {"tomato": {"p": 3, "per": "lb"}},
     "typed": {"a": "3", "b": "", "d": "2,5", "f": "-1"},
     "months": ["2026-11", "2028-02", "2027-01"],
+    "yields": [["4", "quarts"], ["2", "qt"], ["1.5", "gal"], ["3", "lb"], ["24", "each"], ["12", "pieces"], ["2", "L"], ["500", "ml"],
+               ["1", "hotel pan"], ["4", "servings"], ["8", "sweet ones"], ["", "qt"], ["0", "qt"], ["3", ""], ["2", "large"]],
     "pick": [{"id": "g1", "title": "Pico de gallo"}, {"id": "g2", "title": "Salsa  verde"}, {"id": "g2", "title": "Again"}, {"id": "g3", "title": "  "}],
 }
 
@@ -118,6 +120,24 @@ class ParList(unittest.TestCase):
     def test_copying_and_setting_days(self):
         self.assertEqual(self.out["month"]["copy"], [2, 4, 4, 4, 4, 4, 9])   # Monday to Monday..Friday
         self.assertEqual(self.out["month"]["set"], [3, 4, 5, 6, 7, 8, 3])
+
+    def test_a_recipe_yield_gives_the_unit_the_kitchen_counts_in(self):
+        self.assertEqual(self.out["yields"], [
+            {"unit": "qt", "per_batch": 4}, {"unit": "qt", "per_batch": 2}, {"unit": "gal", "per_batch": 1.5}, {"unit": "lb", "per_batch": 3},
+            {"unit": "each", "per_batch": 24}, {"unit": "each", "per_batch": 12}, {"unit": "L", "per_batch": 2}, {"unit": "ml", "per_batch": 500},
+            {"unit": "hotel pan", "per_batch": 1},
+            None, None, None, None, None, None,   # servings, odd words, no amount or no unit: stays in batches
+        ])
+        self.assertEqual(self.out["yieldFrac"], {"unit": "qt", "per_batch": 4}, "a recipe's own yield (a fraction) works too")
+
+    def test_adding_recipes_counts_them_in_their_yield_unit(self):
+        self.assertEqual(self.out["addByYield"], [["Salsa", "qt", 4, 2], ["Brisket", "batch", 1, 2]])
+
+    def test_moving_an_item_from_batches_to_its_recipe_unit_keeps_the_pars_meaning(self):
+        self.assertEqual(self.out["convert"], {"unit": "qt", "per_batch": 4, "pars": [4, 4, 6, 4, 4, 8, 8]})
+        self.assertEqual(self.out["noConvert"], [None] * 4, "already in a unit, a servings yield, another recipe, or no recipe")
+        # November 2026 in qt, and the batches come out the same as before the change
+        self.assertEqual(self.out["monthByYield"], [[160, 40]])
 
 
 if __name__ == "__main__":
