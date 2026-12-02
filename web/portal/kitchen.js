@@ -32,7 +32,7 @@ import { clean as cleanPrices, DEFAULT_TARGET, mergeNewest, today } from '../js/
 import { byAisle, itemName, shoppingList } from '../js/shopping.js';
 import { fromPlainText } from '../js/transfer.js';
 import { parseIngredientLine } from '../js/webimport.js';
-import { ACCEPT, readImportFile, supplierImport } from '../js/supplierui.js';
+import { ACCEPT, ACCEPT_PHOTO, readImportFile, supplierImport } from '../js/supplierui.js';
 import { Frac, adaptedLine, creditLine, formatIngredient, formatYield, scaleRecipe } from '../js/units.js';
 import { askText, busy, confirmBox, field, fill, h, screen, toast } from './ui.js';
 import * as par from '../js/par.js';
@@ -1385,12 +1385,18 @@ async function viewSheet(m) {
   // a purveyor's order guide or price list (Sysco, SGC, Ben E. Keith...): reviewed, then added to the kitchen's prices
   const supPanel = h('div');
   const supIn = h('input', { type: 'file', accept: ACCEPT, hidden: true, 'aria-label': 'Supplier price list file' });
-  supIn.addEventListener('change', async () => {
-    const f = supIn.files[0];
-    supIn.value = '';
-    if (!f) return;
+  // a photo of the paper invoice (several for a long one): read on the phone, then checked line by line below
+  const photoIn = h('input', { type: 'file', accept: ACCEPT_PHOTO, multiple: true, hidden: true, 'aria-label': 'Photos of a supplier invoice' });
+  const importFrom = async (input) => {
+    const files = [...input.files];
+    input.value = '';
+    if (!files.length) return;
+    const f = files[0];
+    const status = h('p', { class: 'note supphoto-status', role: 'status' }, input === photoIn ? 'Reading the invoice photo… this takes a few seconds.' : 'Reading the file…');
+    fill(supPanel, status);
+    const onProgress = (x) => { status.textContent = `Reading the invoice ${files.length > 1 ? 'photos' : 'photo'}… ${Math.round(x * 100)}%`; };
     let text;
-    try { text = await readImportFile(f); } catch (err) { toast(err?.message || 'Could not read that file'); return; }
+    try { text = await readImportFile(files, onProgress); } catch (err) { fill(supPanel); toast(err?.message || 'Could not read that file'); return; }
     const kitchen = cache.get(r.id)?.kitchen || {};
     fill(supPanel, supplierImport({ h, fill, toast, file: f, text, book: kitchen.items || {},
       // the costing sheet's ingredients come first when matching, and choices are remembered for the whole team
@@ -1407,7 +1413,9 @@ async function viewSheet(m) {
         summary.scrollIntoView({ block: 'center' });
       } }));
     supPanel.scrollIntoView({ block: 'start' });
-  });
+  };
+  supIn.addEventListener('change', () => importFrom(supIn));
+  photoIn.addEventListener('change', () => importFrom(photoIn));
 
   async function setPrice(key, value, per) {
     const v = String(value).trim();
@@ -1511,7 +1519,8 @@ async function viewSheet(m) {
     managedNote(m),
     can.prices && h('div', { class: 'jrk-row jrk-supimport' },
       h('button', { class: 'btn line', type: 'button', onclick: () => supIn.click() }, 'Import a supplier price list'), supIn,
-      h('span', { class: 'note' }, 'An order guide or price list exported as CSV from Sysco, SGC, Ben E. Keith, US Foods or any distributor, with prices.')),
+      h('button', { class: 'btn line', type: 'button', onclick: () => photoIn.click() }, 'Photo of an invoice'), photoIn,
+      h('span', { class: 'note' }, 'An order guide or price list exported as CSV from Sysco, SGC, Ben E. Keith, US Foods or any distributor, with prices; or a photo of the paper invoice (one photo per page). You check every line before any price changes.')),
     supPanel,
     h('div', { class: 'jrk-row jrk-find' }, search, which),
     summary,

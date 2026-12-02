@@ -973,6 +973,13 @@ details.macros .tablewrap { overflow-x: auto; }
 .supfood input { width: 100%; max-width: 22rem; }
 .suptools { position: sticky; bottom: 0; background: var(--card); padding: .6rem 0; border-top: 1px solid var(--line); }
 .cl-src { display: block; }
+/* correcting a line read from an invoice photo or PDF, or adding one it missed */
+.supfixwrap { grid-column: 2 / -1; }
+.supfixwrap > summary, .supadd > summary { cursor: pointer; font-size: .9rem; color: var(--muted); }
+.supfix { display: flex; flex-wrap: wrap; gap: .5rem .7rem; align-items: end; margin-top: .4rem; }
+.supfix label { display: grid; gap: .2rem; font-size: .85rem; font-weight: 600; flex: 1 1 12rem; }
+.supfix label:has(.suppack), .supfix label:has(.supcase) { flex: 0 1 7rem; }
+.supfix input { width: 100%; }
 @media (min-width: 760px) {
   .suprow { grid-template-columns: auto minmax(0, 1fr) 16rem; }
   .supfood { grid-column: 3; }
