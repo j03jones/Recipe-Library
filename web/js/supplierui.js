@@ -25,9 +25,23 @@ function saveOwn(items, matches) {
 }
 
 /** The file types the import accepts, for <input type=file accept>. */
-export const ACCEPT = '.csv,.txt,.tsv,.xlsx,.pdf,application/pdf,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-/** A chosen file as the importer takes it: rows (Excel) or text (CSV). Throws with a message to show. */
-export const readImportFile = (file) => readTable(file);
+export const ACCEPT = '.csv,.txt,.tsv,.xlsx,.pdf,application/pdf,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*,.jpg,.jpeg,.png,.heic,.webp';
+/** For a "photo of an invoice" button: the camera or the photo library on a phone. */
+export const ACCEPT_PHOTO = 'image/*';
+/**
+ * Chosen file(s) as the importer takes them: rows (Excel, an invoice PDF or photos) or text (CSV). Several
+ * photos are the pages of one invoice. `onProgress` (0..1) while photos are read. Throws with a message to show.
+ */
+export async function readImportFile(files, onProgress) {
+  const list = files instanceof Blob ? [files] : [...files];
+  if (list.length > 1) {
+    const { isPhoto, readInvoicePhotoRows } = await import('./invoicephoto.js');
+    const heads = await Promise.all(list.map(async (f) => new Uint8Array(await f.slice(0, 16).arrayBuffer())));
+    if (!list.every((f, i) => isPhoto(heads[i], f.type))) throw new Error('Choose one file, or several photos of the same invoice.');
+    return readInvoicePhotoRows(list, onProgress);
+  }
+  return readTable(list[0], onProgress);
+}
 
 /**
  * The import panel. `onDone(n, supplier)` is called after prices are added (or with 0 when cancelled).
@@ -38,6 +52,9 @@ export const readImportFile = (file) => readTable(file);
  */
 export function supplierImport({ h, fill, toast, file, text, onDone, book: bookIn, save = saveOwn, ingredients = [], matches: matchesIn }) {
   const root = h('section', { class: 'card supplier', 'aria-label': 'Import a supplier price list' });
+  // an invoice (a PDF or a photo) can be corrected line by line before anything is saved: a copy to change
+  const invoice = Array.isArray(text) && !!text.invoice;
+  if (invoice) text = Object.assign(text.map((r) => [...r]), { date: text.date, supplier: text.supplier, invoice: true, photo: !!text.photo });
   let override = null;
   let read;
   let picks;
@@ -74,6 +91,55 @@ export function supplierImport({ h, fill, toast, file, text, onDone, book: bookI
     picks = defaultPicks(read.rows, { book, date: dateIn.value });
     foods = read.rows.map((r) => r.food || '');
     shown = PAGE;
+  }
+
+  // Read again after a line was fixed or added, keeping what was chosen for every other line. A changed line is
+  // ticked when it now has a price and a food.
+  function reload(changedLine) {
+    const prevFood = new Map(read.rows.map((r, i) => [r.line, foods[i]]));
+    const prevPicked = new Set([...picks].map((i) => read.rows[i]?.line));
+    read = readSupplierFile(text, { map: override, extraNames: ownNames, matches });
+    foods = read.rows.map((r) => (r.line !== changedLine && prevFood.has(r.line) ? prevFood.get(r.line) : (prevFood.get(r.line) || r.food || '')));
+    picks = new Set();
+    read.rows.forEach((r, i) => {
+      if (r.line === changedLine ? (r.price && foods[i]) : prevPicked.has(r.line)) picks.add(i);
+    });
+  }
+  // invoice rows are [item, description, pack/size, shipped, price, total] unless the columns were changed
+  const col = (role, dflt) => (read.map[role] ?? dflt);
+  function editLine(r, { description, pack, price }) {
+    const row = text[r.line - 1];
+    if (!row) return;
+    if (description != null) row[col('description', 1)] = description;
+    if (pack != null) row[col('packsize', 2)] = pack;
+    if (price != null) {
+      row[col('price', 4)] = price.replace(/[$,\s]/g, '');
+      if (read.map.total != null) row[read.map.total] = '';      // the old total no longer goes with the new price
+    }
+    reload(r.line);
+    paint();
+  }
+  function addLine({ description, pack, price }) {
+    const row = text[0].map(() => '');
+    row[col('description', 1)] = description; row[col('packsize', 2)] = pack; row[col('price', 4)] = price.replace(/[$,\s]/g, '');
+    if (col('shipped', 3) != null) row[col('shipped', 3)] = '1';
+    text.push(row);
+    reload(text.length);
+    filter = 'all'; shown = Infinity;
+    paint();
+  }
+  /** The boxes to correct one invoice line (or to add one that was missed), as read from the invoice. */
+  function fixer(r) {
+    const d = h('input', { type: 'text', maxlength: '120', value: r?.description || '', placeholder: 'CHEESE CHEDDAR SHRD MILD', 'aria-label': 'Product as on the invoice' });
+    const p = h('input', { type: 'text', maxlength: '30', value: r?.packText || '', placeholder: '4/5 LB', 'aria-label': 'Pack and size', class: 'suppack' });
+    const c = h('input', { type: 'text', inputmode: 'decimal', maxlength: '12', value: r?.casePrice != null ? r.casePrice.toFixed(2) : '', placeholder: '$ case', 'aria-label': 'Case price', class: 'supcase' });
+    const go = h('button', { type: 'button', onclick: () => {
+      const v = { description: d.value.replace(/\s+/g, ' ').trim(), pack: p.value.trim(), price: c.value.trim() };
+      if (!v.description) { toast('Write what the product is'); d.focus(); return; }
+      if (v.price && !/^\$?\d[\d,]*(\.\d+)?$/.test(v.price)) { toast('Write the case price like 24.95'); c.focus(); return; }
+      if (r) editLine(r, v); else { addLine(v); toast('Line added: choose its food and tick it'); }
+    } }, r ? 'Use this' : 'Add line');
+    return h('div', { class: 'row supfix' }, h('label', null, 'Product ', d), h('label', null, 'Pack ', p), h('label', null, 'Case $ ', c), go);
   }
 
   const per = (x) => (x.per === 'each' ? `${usd(x.p)} each` : `${usd(x.p)} per ${PRICE_UNITS[x.per]?.label || x.per}`);
@@ -122,11 +188,15 @@ export function supplierImport({ h, fill, toast, file, text, onDone, book: bookI
       h('h2', null, 'Import a supplier price list'),
       h('label', { class: 'supname' }, 'Supplier ', supplierIn),
       h('label', { class: 'supname' }, 'Prices as of ', dateIn),
-      Array.isArray(text) && text.invoice && h('p', { class: 'muted small' }, 'Read from the invoice. Check each line: invoices are laid out differently, so a line can be missed or misread.'),
+      invoice && (text.photo
+        ? h('p', { class: 'note' }, 'Read from a photo. Check every line against the paper invoice before adding: open “Fix” to correct a product, pack or price, and add any line that was missed. Nothing is saved until you press Add.')
+        : h('p', { class: 'muted small' }, 'Read from the invoice. Check each line: invoices are laid out differently, so a line can be missed or misread.')),
       rows.length
         ? h('p', { class: 'muted small', role: 'status' }, `${rows.length} products: ${matched} matched to a food, ${needFood} need a food chosen, ${noPrice} could not be priced. `,
           'Where several products match one food, the most recent price is ticked (on the same date, the cheapest per pound, gallon or piece). A price you already have that is newer is kept.')
-        : h('p', { class: 'note' }, 'No products were found in this file. Check the columns below, or export the order guide again as CSV with prices included.'),
+        : h('p', { class: 'note' }, text?.photo
+          ? 'No product lines could be read from this photo. Try again with the invoice flat, in good light and filling the frame (one page per photo), or add the lines below by hand.'
+          : 'No products were found in this file. Check the columns below, or export the order guide again as CSV with prices included.'),
       read.noPrices && h('p', { class: 'note' }, 'This file lists products but no prices (a Sysco purchase history leaves its Case $ column empty). '
         + 'Export an order guide or an invoice with prices, or choose the price column below if it has another name.'),
       columns(),
@@ -161,9 +231,11 @@ export function supplierImport({ h, fill, toast, file, text, onDone, book: bookI
               : h('span', { class: 'note small' }, r.why === 'pack size not understood' ? `Pack size “${r.packText}” not understood` : 'No price')),
           h('div', { class: 'supfood' }, foodIn,
             foods[i] && (foods[i] === r.food && r.remembered ? h('span', { class: 'muted small suptag' }, 'as you chose last time')
-              : ours.has(foods[i]) ? h('span', { class: 'muted small suptag' }, 'on your costing sheet') : null)));
+              : ours.has(foods[i]) ? h('span', { class: 'muted small suptag' }, 'on your costing sheet') : null)),
+          invoice && h('details', { class: 'supfixwrap' }, h('summary', null, 'Fix'), fixer(r)));
       })),
       visible.length > shown && h('button', { class: 'more', type: 'button', onclick: () => { shown += PAGE; paint(); } }, `Show more (${visible.length - shown})`),
+      invoice && h('details', { class: 'supadd', open: !rows.length }, h('summary', null, 'Add a line that was missed'), fixer(null)),
       h('div', { class: 'row grow suptools' }, add, h('button', { type: 'button', onclick: () => onDone?.(0) }, 'Cancel')),
       h('p', { class: 'muted small' }, 'Prices are worked out per pound, gallon or piece from the case price and pack size, so recipes in cups or ounces are costed too. '
         + 'A price per pound in the file (catch-weight meat and cheese) is used as it is.'));

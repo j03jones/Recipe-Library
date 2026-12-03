@@ -265,6 +265,13 @@
 #jrk-portal .supfood { grid-column: 2; }
 #jrk-portal .supfood input { width: 100%; max-width: 22rem; }
 #jrk-portal .suptools { position: sticky; bottom: 0; background: var(--jrk-card); padding: .6rem 0; border-top: 1px solid var(--jrk-line); }
+#jrk-portal .supfixwrap { grid-column: 2 / -1; }
+#jrk-portal .supfixwrap > summary, #jrk-portal .supadd > summary { cursor: pointer; font-size: .9rem; color: var(--jrk-muted); }
+#jrk-portal .supfix { display: flex; flex-wrap: wrap; gap: .5rem .7rem; align-items: end; margin-top: .4rem; }
+#jrk-portal .supfix label { display: grid; gap: .2rem; font-size: .85rem; font-weight: 600; flex: 1 1 12rem; }
+#jrk-portal .supfix label:has(.suppack), #jrk-portal .supfix label:has(.supcase) { flex: 0 1 7rem; }
+#jrk-portal .supfix input { width: 100%; box-sizing: border-box; }
+#jrk-portal .supphoto-status { margin: .6rem 0; }
 @media (min-width: 760px) {
   #jrk-portal .suprow { grid-template-columns: auto minmax(0, 1fr) 16rem; }
   #jrk-portal .supfood { grid-column: 3; }

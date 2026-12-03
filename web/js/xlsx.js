@@ -87,10 +87,16 @@ export async function readXlsx(buffer) {
   return rows;
 }
 
-/** A chosen file as what the supplier reader takes: rows for a workbook or an invoice PDF, text for anything else. */
-export async function readTable(file) {
+/**
+ * A chosen file as what the supplier reader takes: rows for a workbook, an invoice PDF or an invoice photo, text
+ * for anything else. `onProgress` (0..1) is called while a photo is read, which takes a few seconds.
+ */
+export async function readTable(file, onProgress) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (isXlsx(bytes)) return readXlsx(bytes);
+  // a photo of a paper invoice: read on the device, then its product lines
+  const { isPhoto, readInvoicePhotoRows } = await import('./invoicephoto.js');
+  if (isPhoto(bytes, file.type)) return readInvoicePhotoRows([file], onProgress);
   // a PDF invoice: its text, read on the device, then its product lines
   if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
     const [{ pdfToText }, { invoiceRows }] = await Promise.all([import('./pdfread.js'), import('./invoice.js')]);
